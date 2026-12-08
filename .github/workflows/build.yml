@@ -1,3 +1,99 @@
+name: Build Virtual FIDO (Windows x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout source and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: true
+
+      - name: Build Virtual FIDO
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          go version
+          go mod download
+          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          go build -v -trimpath -ldflags='-s -w' -o 'dist/virtual-fido.exe' './cmd/demo'
+          if (-not (Test-Path 'dist/virtual-fido.exe')) {
+            throw 'Build failed: dist/virtual-fido.exe was not produced.'
+          }
+          Write-Host "Built executable: $((Get-Item 'dist/virtual-fido.exe').Length) bytes"
+
+      - name: Download and inspect USB/IP Windows package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseUrl = 'https://api.github.com/repos/cezanne/usbip-win/releases/tags/v0.3.6-dev'
+          $headers = @{ 'User-Agent' = 'virtual-fido-github-actions'; 'Accept' = 'application/vnd.github+json' }
+          $release = Invoke-RestMethod -Uri $releaseUrl -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
+          if (-not $asset) {
+            throw "No ZIP asset found in cezanne/usbip-win release v0.3.6-dev."
+          }
+          Write-Host "Downloading USB/IP asset: $($asset.name)"
+          New-Item -ItemType Directory -Force -Path 'dist/usbip-download' | Out-Null
+          Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile 'dist/usbip-win.zip'
+          Expand-Archive -LiteralPath 'dist/usbip-win.zip' -DestinationPath 'dist/usbip-download' -Force
+
+          $allFiles = Get-ChildItem 'dist/usbip-download' -Recurse -File
+          Write-Host 'Downloaded USB/IP files:'
+          $allFiles | ForEach-Object { Write-Host $_.FullName }
+
+          $bin = 'dist/package/cmd/demo/usbip/bin'
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+
+          # usbip.exe invokes attacher.exe from its own directory in this release.
+          # The UDE VHCI driver files are required for the Windows virtual USB client.
+          $required = @(
+            'usbip.exe',
+            'attacher.exe',
+            'usbip_vhci_ude.inf',
+            'usbip_vhci_ude.sys',
+            'usbip_vhci_ude.cat'
+          )
+          foreach ($name in $required) {
+            $found = $allFiles | Where-Object { $_.Name -ieq $name } | Select-Object -First 1
+            if (-not $found) {
+              throw "Required USB/IP file '$name' was not found in release asset '$($asset.name)'."
+            }
+            Copy-Item -LiteralPath $found.FullName -Destination (Join-Path $bin $name) -Force
+          }
+
+          # Copy any additional DLLs and USB database files shipped with the release.
+          foreach ($file in $allFiles) {
+            if ($file.Extension -in @('.dll', '.ids')) {
+              Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $bin $file.Name) -Force
+            }
+          }
+          Write-Host 'USB/IP runtime files staged successfully.'
+
+      - name: Assemble portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = 'dist/package'
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item -LiteralPath 'dist/virtual-fido.exe' -Destination (Join-Path $package 'virtual-fido.exe') -Force
 
           $startBat = @(
