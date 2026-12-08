@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	virtual_fido "github.com/bulwarkid/virtual-fido"
@@ -74,21 +73,22 @@ func disablePIN(cmd *cobra.Command, args []string) {
 	cmd.Println("PIN disabled")
 }
 
-var newPIN int
+var newPIN string
 
 func setPIN(cmd *cobra.Command, args []string) {
-	if newPIN < 0 {
-		cmd.PrintErr("Invalid PIN: PIN must be positive")
-		return
-	}
-	newPINString := strconv.Itoa(newPIN)
-	if len(newPINString) < 4 {
-		cmd.PrintErr("Invalid PIN: PIN must be 4 digits")
-		return
-	}
-	client := createClient()
-	client.SetPIN([]byte(newPINString))
-	cmd.Println("PIN set")
+    if len(newPIN) < 4 || len(newPIN) > 63 {
+        cmd.PrintErr("Invalid PIN: PIN must be 4-63 characters")
+        return
+    }
+
+    if strings.Trim(newPIN, "0123456789") != "" {
+        cmd.PrintErr("Invalid PIN: PIN must contain only digits")
+        return
+    }
+
+    client := createClient()
+    client.SetPIN([]byte(newPIN))
+    cmd.Println("PIN set")
 }
 
 func start(cmd *cobra.Command, args []string) {
