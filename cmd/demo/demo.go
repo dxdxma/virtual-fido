@@ -171,7 +171,7 @@ func init() {
 		Short: "Sets the PIN",
 		Run:   setPIN,
 	}
-	setPINCommand.Flags().IntVar(&newPIN, "pin", -1, "New PIN")
+	setPINCommand.Flags().StringVar(&newPIN, "pin", "", "New PIN")
 	setPINCommand.MarkFlagRequired("pin")
 	pinCommand.AddCommand(setPINCommand)
 	rootCmd.AddCommand(pinCommand)
