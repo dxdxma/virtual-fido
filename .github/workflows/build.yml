@@ -35,60 +35,59 @@
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item 'dist/virtual-fido.exe' (Join-Path $package 'virtual-fido.exe') -Force
 
-          $startBat = @(
-            '@echo off'
-            'setlocal'
-            'cd /d "%~dp0"'
-            'if not exist "cmd\demo\usbip\bin\usbip.exe" ('
-            '  echo [ERROR] USB/IP client files are missing.'
-            '  pause'
-            '  exit /b 1'
-            ')'
-            'echo Starting Virtual FIDO...'
-            'virtual-fido.exe start'
-            'pause'
+          @'
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+          if not exist "cmd\demo\usbip\bin\usbip.exe" (
+            echo [ERROR] USB/IP client files are missing.
+            pause
+            exit /b 1
           )
-          Set-Content -Path (Join-Path $package 'start.bat') -Value $startBat -Encoding ASCII
+          echo Starting Virtual FIDO...
+          virtual-fido.exe start
+          pause
+          '@ | Set-Content -Encoding ASCII (Join-Path $package 'start.bat')
 
-          $driverBat = @(
-            '@echo off'
-            'setlocal'
-            'cd /d "%~dp0cmd\demo\usbip\bin"'
-            'echo Installing the USB/IP VHCI UDE driver.'
-            'echo This operation requires Administrator privileges.'
-            'usbip.exe install -u'
-            'if errorlevel 1 ('
-            '  echo.'
-            '  echo [ERROR] Driver installation failed. Try running this file as Administrator.'
-            ') else ('
-            '  echo.'
-            '  echo Driver installation command completed.'
-            ')'
-            'pause'
+          @'
+          @echo off
+          setlocal
+          cd /d "%~dp0cmd\demo\usbip\bin"
+          echo Installing the USB/IP VHCI UDE driver.
+          echo This operation requires Administrator privileges.
+          usbip.exe install -u
+          if errorlevel 1 (
+            echo.
+            echo [ERROR] Driver installation failed. Try running this file as Administrator.
+          ) else (
+            echo.
+            echo Driver installation command completed.
           )
-          Set-Content -Path (Join-Path $package 'install-driver.bat') -Value $driverBat -Encoding ASCII
+          pause
+          '@ | Set-Content -Encoding ASCII (Join-Path $package 'install-driver.bat')
 
-          $readme = @(
-            'Virtual FIDO - Windows x64 package'
-            '=================================='
-            ''
-            '1. Extract the entire ZIP to a permanent folder. Do not move virtual-fido.exe out of this folder.'
-            '2. On first use, right-click install-driver.bat and choose Run as administrator.'
-            '3. Run start.bat to start Virtual FIDO.'
-            ''
-            'Contents:'
-            '  virtual-fido.exe'
-            '  cmd\demo\usbip\bin\  USB/IP client and VHCI driver files'
-            '  install-driver.bat'
-            '  start.bat'
-            ''
-            'Notes:'
-            '- Windows x64 only.'
-            '- USB/IP requires its VHCI driver to be installed locally.'
-            '- Driver installation may require a reboot.'
-            '- This project is beta software. Keep credential backups safe.'
-          )
-          Set-Content -Path (Join-Path $package 'README.txt') -Value $readme -Encoding UTF8
+          @'
+          Virtual FIDO - Windows x64 package
+          ==================================
+
+          1. Extract the entire ZIP to a permanent folder. Do not move virtual-fido.exe
+             out of this folder; the program uses a relative cmd\demo\usbip\bin path.
+          2. On first use, right-click install-driver.bat and choose
+             "Run as administrator". Approve the Windows driver prompt if shown.
+          3. Run start.bat to start Virtual FIDO.
+
+          Contents:
+            virtual-fido.exe                 Virtual FIDO demo application
+            cmd\demo\usbip\bin\             USB/IP client and VHCI driver package
+            install-driver.bat               One-time elevated driver installation
+            start.bat                        Launcher using the correct working folder
+
+          Notes:
+          - This package targets Windows x64.
+          - USB/IP requires its VHCI driver to be installed on the local Windows system.
+          - Driver installation may require a reboot depending on Windows and driver state.
+          - This project is beta software. Keep encrypted credential backups safe.
+          '@ | Set-Content -Encoding UTF8 (Join-Path $package 'README.txt')
 
           if (-not (Test-Path (Join-Path $package 'cmd/demo/usbip/bin/usbip.exe'))) {
             throw 'Package validation failed: expected usbip.exe path is missing.'
