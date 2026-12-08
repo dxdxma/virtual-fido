@@ -1,67 +1,3 @@
-name: Build Virtual FIDO (Windows x64)
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [master]
-    tags: ['v*']
-
-permissions:
-  contents: write
-
-jobs:
-  build-windows:
-    runs-on: windows-2022
-    steps:
-      - name: Checkout source and submodules
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.22.x'
-          cache: true
-
-      - name: Build Virtual FIDO
-        shell: pwsh
-        env:
-          CGO_ENABLED: '0'
-          GOOS: windows
-          GOARCH: amd64
-        run: |
-          go mod download
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -trimpath -ldflags='-s -w' -o dist/virtual-fido.exe ./cmd/demo
-          if (-not (Test-Path 'dist/virtual-fido.exe')) {
-            throw 'virtual-fido.exe was not produced.'
-          }
-
-      - name: Download USB/IP Windows client package
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $releaseUrl = 'https://api.github.com/repos/cezanne/usbip-win/releases/tags/v0.3.6-dev'
-          $headers = @{ 'User-Agent' = 'virtual-fido-github-actions' }
-          $release = Invoke-RestMethod -Uri $releaseUrl -Headers $headers
-          $asset = $release.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
-          if (-not $asset) {
-            throw 'Could not find a ZIP asset in cezanne/usbip-win v0.3.6-dev.'
-          }
-
-          New-Item -ItemType Directory -Force -Path 'dist/usbip-download' | Out-Null
-          Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile 'dist/usbip-win.zip'
-          Expand-Archive -Path 'dist/usbip-win.zip' -DestinationPath 'dist/usbip-download' -Force
-
-          $usbip = Get-ChildItem 'dist/usbip-download' -Recurse -File -Filter 'usbip.exe' | Select-Object -First 1
-          if (-not $usbip) {
-            throw 'usbip.exe was not found inside the downloaded USB/IP package.'
-          }
-
-          $bin = 'dist/package/cmd/demo/usbip/bin'
-          New-Item -ItemType Directory -Force -Path $bin | Out-Null
-
           # Keep the USB/IP client, its helper executable and the signed UDE driver
           # files together. The Virtual FIDO Windows launcher expects usbip.exe
           # at cmd/demo/usbip/bin relative to the package root.
@@ -94,3 +30,83 @@ jobs:
       - name: Assemble portable package
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $package = 'dist/package'
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item 'dist/virtual-fido.exe' (Join-Path $package 'virtual-fido.exe') -Force
+
+          $startBat = @(
+            '@echo off'
+            'setlocal'
+            'cd /d "%~dp0"'
+            'if not exist "cmd\demo\usbip\bin\usbip.exe" ('
+            '  echo [ERROR] USB/IP client files are missing.'
+            '  pause'
+            '  exit /b 1'
+            ')'
+            'echo Starting Virtual FIDO...'
+            'virtual-fido.exe start'
+            'pause'
+          )
+          Set-Content -Path (Join-Path $package 'start.bat') -Value $startBat -Encoding ASCII
+
+          $driverBat = @(
+            '@echo off'
+            'setlocal'
+            'cd /d "%~dp0cmd\demo\usbip\bin"'
+            'echo Installing the USB/IP VHCI UDE driver.'
+            'echo This operation requires Administrator privileges.'
+            'usbip.exe install -u'
+            'if errorlevel 1 ('
+            '  echo.'
+            '  echo [ERROR] Driver installation failed. Try running this file as Administrator.'
+            ') else ('
+            '  echo.'
+            '  echo Driver installation command completed.'
+            ')'
+            'pause'
+          )
+          Set-Content -Path (Join-Path $package 'install-driver.bat') -Value $driverBat -Encoding ASCII
+
+          $readme = @(
+            'Virtual FIDO - Windows x64 package'
+            '=================================='
+            ''
+            '1. Extract the entire ZIP to a permanent folder. Do not move virtual-fido.exe out of this folder.'
+            '2. On first use, right-click install-driver.bat and choose Run as administrator.'
+            '3. Run start.bat to start Virtual FIDO.'
+            ''
+            'Contents:'
+            '  virtual-fido.exe'
+            '  cmd\demo\usbip\bin\  USB/IP client and VHCI driver files'
+            '  install-driver.bat'
+            '  start.bat'
+            ''
+            'Notes:'
+            '- Windows x64 only.'
+            '- USB/IP requires its VHCI driver to be installed locally.'
+            '- Driver installation may require a reboot.'
+            '- This project is beta software. Keep credential backups safe.'
+          )
+          Set-Content -Path (Join-Path $package 'README.txt') -Value $readme -Encoding UTF8
+
+          if (-not (Test-Path (Join-Path $package 'cmd/demo/usbip/bin/usbip.exe'))) {
+            throw 'Package validation failed: expected usbip.exe path is missing.'
+          }
+
+          Compress-Archive -Path "$package/*" -DestinationPath 'dist/virtual-fido-windows-x64.zip' -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: virtual-fido-windows-x64
+          path: dist/virtual-fido-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/virtual-fido-windows-x64.zip
+          generate_release_notes: true
