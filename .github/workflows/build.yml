@@ -1,0 +1,57 @@
+
+name: Build Virtual FIDO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+    tags: [ 'v*' ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            goos: windows
+            ext: .exe
+          - os: ubuntu-latest
+            goos: linux
+            ext: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Build
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: amd64
+          CGO_ENABLED: 0
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" \
+            -o dist/virtual-fido${{ matrix.ext }} \
+            ./cmd/demo
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: virtual-fido-${{ matrix.goos }}-amd64
+          path: dist/virtual-fido${{ matrix.ext }}
+          retention-days: 30
