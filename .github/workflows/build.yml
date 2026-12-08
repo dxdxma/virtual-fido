@@ -1,99 +1,79 @@
-          # Keep the USB/IP client, its helper executable and the signed UDE driver
-          # files together. The Virtual FIDO Windows launcher expects usbip.exe
-          # at cmd/demo/usbip/bin relative to the package root.
-          $required = @(
-            'usbip.exe',
-            'attacher.exe',
-            'usbip_vhci_ude.inf',
-            'usbip_vhci_ude.sys',
-            'usbip_vhci_ude.cat'
+          Copy-Item -LiteralPath 'dist/virtual-fido.exe' -Destination (Join-Path $package 'virtual-fido.exe') -Force
+
+          $startBat = @(
+            '@echo off'
+            'setlocal'
+            'cd /d "%~dp0"'
+            'if not exist "cmd\demo\usbip\bin\usbip.exe" ('
+            '  echo [ERROR] USB/IP client files are missing.'
+            '  pause'
+            '  exit /b 1'
+            ')'
+            'echo Starting Virtual FIDO...'
+            'virtual-fido.exe start'
+            'pause'
           )
-          $allFiles = Get-ChildItem 'dist/usbip-download' -Recurse -File
-          foreach ($name in $required) {
-            $found = $allFiles | Where-Object { $_.Name -ieq $name } | Select-Object -First 1
-            if (-not $found) {
-              throw "Required USB/IP file '$name' is missing from the release archive."
+          Set-Content -LiteralPath (Join-Path $package 'start.bat') -Value $startBat -Encoding ASCII
+
+          $driverBat = @(
+            '@echo off'
+            'setlocal'
+            'cd /d "%~dp0cmd\demo\usbip\bin"'
+            'echo Installing the USB/IP VHCI UDE driver.'
+            'echo This operation requires Administrator privileges.'
+            'usbip.exe install -u'
+            'if errorlevel 1 ('
+            '  echo.'
+            '  echo [ERROR] Driver installation failed. Run this file as Administrator.'
+            '  pause'
+            '  exit /b 1'
+            ')'
+            'echo Driver installation command completed.'
+            'pause'
+          )
+          Set-Content -LiteralPath (Join-Path $package 'install-driver.bat') -Value $driverBat -Encoding ASCII
+
+          $readme = @(
+            'Virtual FIDO - Windows x64 package'
+            '=================================='
+            ''
+            '1. Extract the complete ZIP to a permanent folder.'
+            '2. On first use, right-click install-driver.bat and choose Run as administrator.'
+            '3. Run start.bat to start Virtual FIDO.'
+            ''
+            'The USB/IP client and VHCI UDE driver files are under cmd\demo\usbip\bin.'
+            'Do not move virtual-fido.exe or the cmd folder out of this package.'
+            'Windows may require a reboot after driver installation.'
+            'This project is beta software. Keep credential backups safe.'
+          )
+          Set-Content -LiteralPath (Join-Path $package 'README.txt') -Value $readme -Encoding UTF8
+
+          $expected = @(
+            'virtual-fido.exe',
+            'start.bat',
+            'install-driver.bat',
+            'README.txt',
+            'cmd/demo/usbip/bin/usbip.exe',
+            'cmd/demo/usbip/bin/attacher.exe',
+            'cmd/demo/usbip/bin/usbip_vhci_ude.inf',
+            'cmd/demo/usbip/bin/usbip_vhci_ude.sys',
+            'cmd/demo/usbip/bin/usbip_vhci_ude.cat'
+          )
+          foreach ($relative in $expected) {
+            $path = Join-Path $package $relative
+            if (-not (Test-Path -LiteralPath $path)) {
+              throw "Package validation failed: missing $relative"
             }
-            Copy-Item $found.FullName (Join-Path $bin $name) -Force
           }
 
-          # Copy optional user-mode dependencies, but never package private keys
-          # or certificate containers.
-          foreach ($file in $allFiles) {
-            if ($file.Name -in $required) { continue }
-            if ($file.Extension -in @('.pfx', '.p12', '.pem', '.key')) { continue }
-            if ($file.Extension -in @('.dll', '.exe')) {
-              Copy-Item $file.FullName (Join-Path $bin $file.Name) -Force
-            }
+          $zip = 'dist/virtual-fido-windows-x64.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -CompressionLevel Optimal
+          if (-not (Test-Path $zip)) {
+            throw 'ZIP package was not created.'
           }
-
-      - name: Assemble portable package
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $package = 'dist/package'
-          New-Item -ItemType Directory -Force -Path $package | Out-Null
-          Copy-Item 'dist/virtual-fido.exe' (Join-Path $package 'virtual-fido.exe') -Force
-
-          @'
-          @echo off
-          setlocal
-          cd /d "%~dp0"
-          if not exist "cmd\demo\usbip\bin\usbip.exe" (
-            echo [ERROR] USB/IP client files are missing.
-            pause
-            exit /b 1
-          )
-          echo Starting Virtual FIDO...
-          virtual-fido.exe start
-          pause
-          '@ | Set-Content -Encoding ASCII (Join-Path $package 'start.bat')
-
-          @'
-          @echo off
-          setlocal
-          cd /d "%~dp0cmd\demo\usbip\bin"
-          echo Installing the USB/IP VHCI UDE driver.
-          echo This operation requires Administrator privileges.
-          usbip.exe install -u
-          if errorlevel 1 (
-            echo.
-            echo [ERROR] Driver installation failed. Try running this file as Administrator.
-          ) else (
-            echo.
-            echo Driver installation command completed.
-          )
-          pause
-          '@ | Set-Content -Encoding ASCII (Join-Path $package 'install-driver.bat')
-
-          @'
-          Virtual FIDO - Windows x64 package
-          ==================================
-
-          1. Extract the entire ZIP to a permanent folder. Do not move virtual-fido.exe
-             out of this folder; the program uses a relative cmd\demo\usbip\bin path.
-          2. On first use, right-click install-driver.bat and choose
-             "Run as administrator". Approve the Windows driver prompt if shown.
-          3. Run start.bat to start Virtual FIDO.
-
-          Contents:
-            virtual-fido.exe                 Virtual FIDO demo application
-            cmd\demo\usbip\bin\             USB/IP client and VHCI driver package
-            install-driver.bat               One-time elevated driver installation
-            start.bat                        Launcher using the correct working folder
-
-          Notes:
-          - This package targets Windows x64.
-          - USB/IP requires its VHCI driver to be installed on the local Windows system.
-          - Driver installation may require a reboot depending on Windows and driver state.
-          - This project is beta software. Keep encrypted credential backups safe.
-          '@ | Set-Content -Encoding UTF8 (Join-Path $package 'README.txt')
-
-          if (-not (Test-Path (Join-Path $package 'cmd/demo/usbip/bin/usbip.exe'))) {
-            throw 'Package validation failed: expected usbip.exe path is missing.'
-          }
-
-          Compress-Archive -Path "$package/*" -DestinationPath 'dist/virtual-fido-windows-x64.zip' -Force
+          Write-Host "Package created: $((Get-Item $zip).Length) bytes"
+          Get-ChildItem $package -Recurse -File | ForEach-Object { Write-Host $_.FullName }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
